@@ -21,10 +21,16 @@ public class CreditsApprovedUseCase {
      * @return Mono<CreditsApproved> con los datos actualizados
      */
     public Mono<CreditsApproved> updateCreditsApproved(String creditsApprovedId, BigDecimal amountCreditApproved) {
-        return validateInputs(creditsApprovedId, amountCreditApproved)
-                .then(creditsApprovedRepository.updateCreditsApproved(creditsApprovedId, amountCreditApproved))
-                .onErrorMap(throwable -> new CreditsApprovedNotFoundException(
-                        "Error al actualizar créditos aprobados: " + throwable.getMessage(), throwable));
+        return Mono.defer(() -> {
+            validateCreditsApprovedId(creditsApprovedId);
+            validateAmount(amountCreditApproved);
+            return creditsApprovedRepository.updateCreditsApproved(creditsApprovedId, amountCreditApproved);
+        })
+        .onErrorMap(InvalidCreditsDataException.class, 
+            ex -> new InvalidCreditsDataException("Datos de entrada inválidos: " + ex.getMessage(), ex))
+        .onErrorMap(throwable -> !(throwable instanceof InvalidCreditsDataException),
+            throwable -> new CreditsApprovedNotFoundException(
+                "Error al actualizar créditos aprobados: " + throwable.getMessage(), throwable));
     }
 
     /**
@@ -33,51 +39,39 @@ public class CreditsApprovedUseCase {
      * @return Mono<CreditsApproved> con los datos obtenidos
      */
     public Mono<CreditsApproved> getCreditsApproved(String creditsApprovedId) {
-        return validateCreditsApprovedId(creditsApprovedId)
-                .then(creditsApprovedRepository.getCreditsApproved(creditsApprovedId))
-                .switchIfEmpty(Mono.error(new CreditsApprovedNotFoundException(
-                        "No se encontraron créditos aprobados con ID: " + creditsApprovedId)))
-                .onErrorMap(throwable -> {
-                    if (throwable instanceof CreditsApprovedNotFoundException) {
-                        return throwable;
-                    }
-                    return new CreditsApprovedNotFoundException(
-                            "Error al obtener créditos aprobados: " + throwable.getMessage(), throwable);
-                });
+        return Mono.defer(() -> {
+            validateCreditsApprovedId(creditsApprovedId);
+            return creditsApprovedRepository.getCreditsApproved(creditsApprovedId);
+        })
+        .switchIfEmpty(Mono.error(new CreditsApprovedNotFoundException(
+                "No se encontraron créditos aprobados con ID: " + creditsApprovedId)))
+        .onErrorMap(InvalidCreditsDataException.class, 
+            ex -> new InvalidCreditsDataException("ID inválido: " + ex.getMessage(), ex))
+        .onErrorMap(throwable -> !(throwable instanceof CreditsApprovedNotFoundException) && 
+                              !(throwable instanceof InvalidCreditsDataException),
+            throwable -> new CreditsApprovedNotFoundException(
+                "Error al obtener créditos aprobados: " + throwable.getMessage(), throwable));
     }
 
     /**
-     * Valida los inputs para actualización
+     * Valida que el ID no sea nulo o vacío de forma reactiva
      */
-    private Mono<Void> validateInputs(String creditsApprovedId, BigDecimal amountCreditApproved) {
-        return validateCreditsApprovedId(creditsApprovedId)
-                .then(validateAmount(amountCreditApproved));
+    private void validateCreditsApprovedId(String creditsApprovedId) {
+        if (creditsApprovedId == null || creditsApprovedId.trim().isEmpty()) {
+            throw new InvalidCreditsDataException("El ID de créditos aprobados no puede ser nulo o vacío");
+        }
     }
 
     /**
-     * Valida que el ID no sea nulo o vacío
+     * Valida que el monto sea válido de forma reactiva
      */
-    private Mono<Void> validateCreditsApprovedId(String creditsApprovedId) {
-        return Mono.fromCallable(() -> {
-            if (creditsApprovedId == null || creditsApprovedId.trim().isEmpty()) {
-                throw new InvalidCreditsDataException("El ID de créditos aprobados no puede ser nulo o vacío");
-            }
-            return null;
-        });
+    private void validateAmount(BigDecimal amountCreditApproved) {
+        if (amountCreditApproved == null) {
+            throw new InvalidCreditsDataException("El monto del crédito no puede ser nulo");
+        }
+        if (amountCreditApproved.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new InvalidCreditsDataException("El monto del crédito debe ser mayor a cero");
+        }
     }
 
-    /**
-     * Valida que el monto sea válido
-     */
-    private Mono<Void> validateAmount(BigDecimal amountCreditApproved) {
-        return Mono.fromCallable(() -> {
-            if (amountCreditApproved == null) {
-                throw new InvalidCreditsDataException("El monto del crédito no puede ser nulo");
-            }
-            if (amountCreditApproved.compareTo(BigDecimal.ZERO) <= 0) {
-                throw new InvalidCreditsDataException("El monto del crédito debe ser mayor a cero");
-            }
-            return null;
-        });
-    }
 }
